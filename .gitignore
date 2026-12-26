@@ -5,3 +5,7 @@ runs/
 .env
 .DS_Store
 results/
+
+models/
+*.audial.zip
+.ipynb_checkpoints/

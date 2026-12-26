@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, threading, uuid, os, shutil
+import threading, uuid, shutil, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Request, HTTPException
@@ -7,12 +7,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 import engine
+import cloud_bundle
 
 ROOT=Path(__file__).resolve().parent
 JOBS=ROOT/"runs"
 JOBS.mkdir(exist_ok=True)
 MAX_BYTES=100*1024*1024
-app=FastAPI(title="Audial",version="0.1.0")
+app=FastAPI(title="Audial",version="0.2.0")
 jobs={}
 lock=threading.Lock()
 pool=ThreadPoolExecutor(max_workers=1)
@@ -23,14 +24,31 @@ def update(j,**kwargs):
 def worker(j,backend):
     directory=JOBS/j
     try:
-        update(j,status="processing",stage="Decoding audio",progress=.08)
+        began=time.perf_counter()
         mix=directory/"mix.wav"
-        x=engine.decode(directory/"upload",mix)
-        update(j,stage="Analyzing spectrum",progress=.15)
-        features=engine.spectral_features(x)
-        update(j,stage="Separating sources",progress=.22)
-        stems,chosen,elapsed=engine.separate(mix,x,backend,directory/"model-output",features,
-            lambda n:update(j,progress=.22+.66*n))
+        imported=backend=="cloud_bundle"
+        provenance={"execution":"local","timing":"measured"}
+        if imported:
+            update(j,status="processing",stage="Validating twelve-stem bundle",progress=.08)
+            x,stems,meta=cloud_bundle.read_bundle(directory/"upload",directory/"model-output",
+                lambda n:update(j,progress=.08+.65*n))
+            chosen,elapsed=meta["model"],meta["inference_seconds"]
+            engine.write_wav(mix,x)
+            provenance={"execution":"imported_bundle","timing":"producer_reported",
+                        "device":meta["device"],"upstream_revision":meta["upstream_revision"],
+                        "requested_model":meta["requested_model"]}
+            update(j,filename=meta["filename"],stage="Analyzing imported mix",progress=.78)
+            features=engine.spectral_features(x)
+        else:
+            update(j,status="processing",stage="Decoding audio",progress=.08)
+            x=engine.decode(directory/"upload",mix)
+            update(j,stage="Analyzing spectrum",progress=.15)
+            features=engine.spectral_features(x)
+            update(j,stage="Separating sources",progress=.22)
+            stems,chosen,elapsed=engine.separate(mix,x,backend,directory/"model-output",features,
+                lambda n:update(j,progress=.22+.66*n))
+            if chosen != "dsp":
+                provenance["device"]=engine.inference_device() or "auto"
         update(j,stage="Preparing tracks",progress=.92)
         tracks=[]
         for name,a in stems.items():
@@ -40,6 +58,7 @@ def worker(j,backend):
         update(j,status="done",stage="Ready",progress=1,backend=chosen,requested_backend=backend,
                duration=len(x)/engine.SR,sample_rate=engine.SR,features=features,elapsed=elapsed,
                real_time_factor=elapsed/(len(x)/engine.SR),reconstruction_error_dbfs=engine.rms_db(residual),
+               **provenance,session_processing_seconds=time.perf_counter()-began,
                original={"peaks":engine.peaks(x),"url":f"/api/jobs/{j}/audio/mix.wav"},tracks=tracks)
     except Exception as e:
         update(j,status="error",stage="Failed",error=str(e)[:1200])
@@ -50,8 +69,9 @@ def worker(j,backend):
 @app.get("/api/config")
 def config():
     s,m=engine.model_available("s"),engine.model_available("m")
-    return {"models":{"dsp":True,"deformer_s":s,"deformer_m":m,"adaptive":s and m},
-            "max_seconds":engine.MAX_SECONDS,"max_mb":100,"sample_rate":engine.SR}
+    return {"models":{"dsp":True,"deformer_s":s,"deformer_m":m,"adaptive":s and m,"cloud_bundle":True},
+            "max_seconds":engine.MAX_SECONDS,"max_mb":100,"sample_rate":engine.SR,
+            "bundle_max_seconds":cloud_bundle.MAX_SECONDS,"bundle_max_bytes":cloud_bundle.MAX_BUNDLE_BYTES}
 
 @app.post("/api/jobs",status_code=202)
 async def create(request:Request,backend:str="dsp",filename:str="Recording"):
@@ -66,13 +86,14 @@ async def create(request:Request,backend:str="dsp",filename:str="Recording"):
     d=JOBS/j
     d.mkdir()
     n=0
+    limit=cloud_bundle.MAX_BUNDLE_BYTES if backend=="cloud_bundle" else MAX_BYTES
     try:
         with (d/"upload").open("wb") as f:
             async for chunk in request.stream():
                 n+=len(chunk)
-                if n>MAX_BYTES: raise HTTPException(413,"File is over 100 MB.")
+                if n>limit: raise HTTPException(413,f"File is over {limit//(1024*1024)} MB.")
                 f.write(chunk)
-        if n==0: raise HTTPException(400,"Empty audio file.")
+        if n==0: raise HTTPException(400,"Empty input file.")
     except BaseException:
         with lock: jobs.pop(j,None)
         shutil.rmtree(d,ignore_errors=True)

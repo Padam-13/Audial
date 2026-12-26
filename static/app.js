@@ -1,23 +1,44 @@
 const $=id=>document.getElementById(id);
 const colors=["#b8ed78","#e8a86a","#9bbef9","#d4a6e9","#75d6bc","#eb8f92","#e0c987","#9bd0d8","#ad9ae8","#a8c6a2","#d7a3ab","#8faadc"];
 const labels={low_band:"Low band",transients:"Transients",tonal:"Tonal remainder",drums:"Drums",bass:"Bass",vocals:"Vocals",piano:"Piano",ac_guitar:"Acoustic guitar",e_guitar:"Electric guitar",wind:"Wind",pitched_perc:"Pitched percussion",keys:"Keys",sitar:"Sitar",sfx:"Sound effects",strings:"Strings"};
-const modelLabels={dsp:"DSP baseline",deformer_s:"DeFormer-S",deformer_m:"DeFormer-M",adaptive:"Adaptive routing"};
-let selected=null, job=null, busy=false, ctx=null, audioBuffers=null, originalBuffer=null, sources=[], gainNodes=[], playing=false, offset=0, started=0, generation=0, solo=-1, inLoad=false;
+const modelLabels={dsp:"DSP baseline",deformer_s:"DeFormer-S",deformer_m:"DeFormer-M",adaptive:"Adaptive routing",cloud_bundle:"GPU result"};
+let config=null, selected=null, job=null, busy=false, ctx=null, audioBuffers=null, originalBuffer=null, sources=[], gainNodes=[], playing=false, offset=0, started=0, generation=0, solo=-1, inLoad=false;
 const fmt=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
 const safeText=(id,v)=>$(id).textContent=v;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function json(url,options){const r=await fetch(url,options);const data=await r.json();if(!r.ok)throw Error(data.detail||"Request failed");return data;}
 function fail(message){$("error").hidden=false;safeText("error",message);}
 function status(message){safeText("audioStatus",message);}
-function refreshButtons(){$("run").disabled=!selected||busy;}
-function setFile(file){if(!file||busy)return;selected=file;safeText("fileLabel",file.name);$("error").hidden=true;refreshButtons();}
+const isBundle=f=>!!f&&(/\.zip$/i.test(f.name)||f.type==="application/zip");
+const bundleMode=()=>$("model").value==="cloud_bundle";
+function refreshButtons(){$("run").disabled=!selected||busy||isBundle(selected)!==bundleMode();}
+function setFile(file){
+ if(!file||busy)return;
+ selected=file;
+ if(isBundle(file))$("model").value="cloud_bundle";
+ else if(bundleMode())$("model").value="dsp";
+ safeText("fileLabel",file.name);$("error").hidden=true;refreshMode();
+}
 $("file").onchange=e=>setFile(e.target.files[0]);
 for(const ev of ["dragover","dragenter"])$("drop").addEventListener(ev,e=>{e.preventDefault();$("drop").classList.add("drag");});
 for(const ev of ["dragleave","drop"])$("drop").addEventListener(ev,e=>{e.preventDefault();$("drop").classList.remove("drag");});
 $("drop").addEventListener("drop",e=>setFile(e.dataTransfer.files[0]));
-const notes={dsp:"CPU baseline estimates tonal, low-band and transient components; it does not identify instruments.",deformer_s:"Pretrained 46M-parameter model from the DeFormer research release. Requires a configured runtime.",deformer_m:"Pretrained 152.5M-parameter model. Higher compute requirements.",adaptive:"Experimental spectral-entropy heuristic routes to S or M. Not validated for separation quality."};
-$("model").onchange=()=>safeText("modelNote",notes[$("model").value]);
-json("/api/config").then(c=>{for(const o of $("model").options)o.disabled=!c.models[o.value];if(!c.models.deformer_s)$("modelNote").textContent=notes.dsp+" DeFormer requires separate setup (see README).";}).catch(e=>fail(e.message));
+const notes={dsp:"CPU baseline estimates tonal, low-band and transient components; it does not identify instruments.",deformer_s:"Official 46M-parameter DeFormer checkpoint; produces all 12 instrument-family estimates.",deformer_m:"Official 152.5M-parameter checkpoint; higher compute requirements.",adaptive:"Experimental spectral-entropy routing between S and M; not validated for separation quality.",cloud_bundle:"Open the GPU notebook, separate your recording there, and import its ZIP here. No recording is uploaded automatically."};
+function refreshMode(){
+ const mode=$("model").value, bundle=bundleMode();
+ safeText("modelNote",notes[mode]);
+ $("file").accept=bundle?".zip,application/zip":"audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aiff,.zip";
+ safeText("fileHint",bundle?"Audial session ZIP · 12 stems · up to 60 s":"WAV, MP3, FLAC, M4A · 100 MB · 3 min");
+ $("run").textContent=bundle?"Import twelve stems ↗":"Separate audio ↗";
+ if(selected&&isBundle(selected)!==bundle){selected=null;$("file").value="";safeText("fileLabel",bundle?"Choose or drop result ZIP":"Choose or drop a recording");}
+ else if(!selected)safeText("fileLabel",bundle?"Choose or drop result ZIP":"Choose or drop a recording");
+ refreshButtons();
+}
+$("model").onchange=refreshMode;
+json("/api/config").then(c=>{config=c;for(const o of $("model").options)o.disabled=!c.models[o.value];
+ safeText("gpuState",c.models.deformer_s||c.models.deformer_m?"Neural checkpoint configured · runtime not yet tested":"Direct neural runtime not configured · notebook import ready");
+ refreshMode();
+}).catch(e=>fail(e.message));
 function progress(p,stage){$("progress").hidden=false;$("progressBar").style.width=Math.round(100*p)+"%";safeText("stage",stage+" · "+Math.round(100*p)+"%");}
 function wave(el,peaks){el.replaceChildren();const maximum=Math.max(...peaks,0.00001);for(const val of peaks){const i=document.createElement("i");i.style.height=Math.max(2,100*val/maximum)+"%";el.append(i);}}
 function clearAudio(){generation++;stopSources();playing=false;offset=0;audioBuffers=null;originalBuffer=null;gainNodes=[];solo=-1;$("play").textContent="▶";$("original").checked=false;}
@@ -26,11 +47,14 @@ $("run").onclick=async()=>{
  busy=true;refreshButtons();$("file").disabled=true;$("model").disabled=true;$("error").hidden=true;
  let oldId=job?.id,newId=null;
  try{
-  if(selected.size>100*1024*1024)throw Error("Maximum upload size is 100 MB.");
+  const importing=bundleMode(), limit=importing?(config?.bundle_max_bytes||277*1024*1024):100*1024*1024;
+  if(isBundle(selected)!==importing)throw Error("Select the matching import mode for this file.");
+  if(selected.size>limit)throw Error("Selected file exceeds the upload size limit.");
   clearAudio();job=null;$("timeline").hidden=true;$("empty").hidden=false;$("report").disabled=true;
   safeText("sessionName","Processing recording…");safeText("stemCount","PROCESSING");
   for(const id of ["entropy","centroid","rms","flux","engine","elapsed","rtf","residual"])safeText(id,"—");
-  safeText("analysisTag","AWAITING RESULT");
+  safeText("analysisTag","AWAITING RESULT");safeText("timingLabel","Processing time");safeText("rtfLabel","Real-time factor");
+  safeText("provenanceNote","Residual measures mixture consistency, not stem accuracy.");
   progress(0,"Uploading");
   if(oldId)await fetch("/api/jobs/"+oldId,{method:"DELETE"}).catch(()=>{});
   let {id}=await json("/api/jobs?backend="+encodeURIComponent($("model").value)+"&filename="+encodeURIComponent(selected.name),{method:"POST",body:selected,headers:{"Content-Type":"application/octet-stream"}});
@@ -51,7 +75,10 @@ function showJob(){
  $("empty").hidden=true;$("timeline").hidden=false;
  $("report").disabled=false;safeText("sessionName",job.filename);safeText("stemCount",job.tracks.length+(job.backend==="dsp"?" COMPONENTS":" STEMS"));
  safeText("analysisTag","MEASURED");safeText("entropy",job.features.spectral_entropy.toFixed(3));safeText("centroid",Math.round(job.features.centroid_hz)+" Hz");safeText("rms",job.features.rms_dbfs.toFixed(1)+" dB");safeText("flux",job.features.spectral_flux.toFixed(3));
- safeText("engine",modelLabels[job.backend]);safeText("elapsed",job.elapsed.toFixed(2)+" s");safeText("rtf",job.real_time_factor.toFixed(3)+" ×");safeText("residual",job.reconstruction_error_dbfs.toFixed(1)+" dBFS");
+ const imported=job.execution==="imported_bundle";
+ safeText("engine",(modelLabels[job.backend]||job.backend)+(imported?" · imported":""));safeText("elapsed",job.elapsed.toFixed(2)+" s");safeText("rtf",job.real_time_factor.toFixed(3)+" ×");safeText("residual",job.reconstruction_error_dbfs.toFixed(1)+" dBFS");
+ safeText("timingLabel",imported?"Reported inference":"Processing time");safeText("rtfLabel",imported?"Reported RTF":"Real-time factor");
+ safeText("provenanceNote",imported?"Bundle integrity checked; model provenance and inference time are producer-reported. Residual is not stem accuracy.":"Residual measures mixture consistency, not stem accuracy.");
  $("seek").max=job.duration;$("seek").value=0;$("duration").textContent="/ "+fmt(job.duration);safeText("clock","0:00");
  wave($("originalWave"),job.original.peaks);
  $("tracks").replaceChildren();
@@ -67,7 +94,7 @@ function showJob(){
  const a=row.querySelector("a");a.href=t.url;a.download=t.name+".wav";
  wave(row.querySelector(".wave"),t.peaks);$("tracks").append(row);
  });
- updateGains();status(job.backend==="dsp"?"DSP components are approximate signal categories, not instrument stems.":"Pretrained DeFormer stems. Separation quality depends on the recording.");
+ updateGains();status(job.backend==="dsp"?"DSP components are approximate signal categories, not instrument stems.":imported?"Imported twelve aligned stems. The archive reports DeFormer; listen for source bleed or absent instruments.":"Pretrained DeFormer stems. Separation quality depends on the recording.");
 }
 function value(i){const t=job.tracks[i];return t.muted||(solo>=0&&solo!==i)?0:t.gain;}
 function updateGains(){

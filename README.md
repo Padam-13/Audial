@@ -9,10 +9,12 @@ Audial is a local, research-oriented audio workbench inspired by **DeFormer: Lat
 - CPU DSP baseline: stereo-linked time–frequency soft masks, harmonic/percussive median filters, low-frequency partition and exact residual reconstruction.
 - Inspect the actual waveform envelopes, listen to synchronized tracks, solo/mute, adjust gain, compare with the original, save a recombined WAV and download individual components.
 - Record processing time, real-time factor, mixture reconstruction residual and export a JSON report.
-- Optional DeFormer-S/M adapter invokes the upstream official CLI when configured. No checkpoints or upstream source files are bundled.
+- Genuine twelve-track DeFormer-S/M inference through the official command-line package when configured, with explicit device selection.
+- Interactive GPU notebook exports a versioned, checksum-validated twelve-stem session ZIP. Import that ZIP into the local MacBook mixer without a cloud tunnel or API key.
+- Verified checkpoint downloader using the official SHA-256 manifest. No checkpoints or upstream source files are bundled.
 - Offline benchmark runner records per-stem SI-SDR, inference time, validates an entropy threshold and evaluates the selected threshold on held-out tracks.
 
-**Status:** The CPU pipeline and HTTP upload/download passed seven automated tests. The 12-stem adapter and benchmark workflow require external model weights and a supported GPU runtime; they have not yet been tested against actual DeFormer weights. The web audio interface has been syntax checked, but not yet browser-tested. DSP components are **not** learned instrument stems. The adaptive hypothesis remains unvalidated.
+**Status (v0.2):** The three-component DSP pipeline and HTTP upload/download are tested. Twelve-stem bundle export/import, checksums, path restrictions, alignment and API delivery are tested using deterministic synthetic fixtures and a mocked upstream executable. The real upstream DeFormer runtime, checkpoint download and inference have **not been run in this development environment**, which lacks PyTorch and a CUDA GPU. The notebook and local CPU path require a real hardware test. The frontend JavaScript passes syntax checks, but a browser playback test could not launch because this development host has no working Chromium binary. DSP components are **not** learned instrument stems. The adaptive hypothesis remains unvalidated.
 
 ## Run on your MacBook
 
@@ -30,38 +32,100 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8000
 
 Open **http://127.0.0.1:8000**. Select an audio file you have permission to use, choose DSP baseline, and press Separate audio. Click Play after the results appear. On slower machines, begin with a 10–30 second clip. The browser loads all tracks into memory during playback, so shorter clips are also useful with the 12-stem mode.
 
-No cloud API, key, pretrained model or GPU is required for the DSP baseline. FFmpeg and Python run locally. This is a single-user local workbench, not a production internet service. Jobs are stored in the ignored `runs/` directory; a new session removes the prior session from the running server. After stopping the app you may manually delete the remaining `runs/` directory. Uploaded recordings are never committed to Git.
+No cloud API, key, pretrained model or GPU is required for the DSP baseline. FFmpeg and Python run locally. This is a single-user workbench, not a production internet service. Jobs are stored in the ignored `runs/` directory; a new session removes the prior session from the running server. After stopping the app you may manually delete the remaining `runs/` directory. Uploaded recordings are never committed to Git.
 
 ## Enable authentic twelve-stem inference
 
-Use an NVIDIA GPU Linux machine with the environment supported by upstream DeFormer. The official release used a CUDA-enabled H100 environment; MacBook CPU/MPS compatibility is not established. Do not assume the upstream Pixi lockfile works on macOS. The app can run alongside the official GPU environment on the same host.
+DeFormer is the upstream model by Or Tal and Yossi Adi. Its official S (46M parameters) and M (152.5M) checkpoints estimate all twelve instrument families: drums, bass, vocals, piano, acoustic guitar, electric guitar, wind, pitched percussion, keys, sitar, sound effects and strings. A recording need not contain all twelve; output for an absent instrument may contain silence or bleed. Neither twelve labels nor a matching reconstruction proves separation accuracy.
 
-1. Install [Pixi](https://pixi.sh/) and follow the [official DeFormer setup instructions](https://github.com/facebookresearch/DeFormer).
-2. Clone and configure it separately from Audial:
+The [official code](https://github.com/facebookresearch/DeFormer) and [weights](https://huggingface.co/facebook/DeFormer) are licensed CC BY-NC 4.0: use them only for non-commercial research and education and attribute the authors. Audial does not redistribute the upstream code or checkpoint files.
 
-```bash
-git clone https://github.com/facebookresearch/DeFormer.git
-cd DeFormer
-pixi install
-pixi run setup
-```
+### Option A — Google Colab GPU (recommended first test)
 
-3. Download the official checkpoint(s) from [Hugging Face](https://huggingface.co/facebook/DeFormer). Review the CC BY-NC 4.0 license; use for non-commercial research/portfolio purposes only and attribute the original authors. Only download trusted checkpoints. Do not add them to Git.
-4. From Audial's project directory, configure absolute paths and run the app:
+[Open the Audial 12-stem notebook in Google Colab](https://colab.research.google.com/github/Padam-13/Audial/blob/main/notebooks/Audial_12_Stem.ipynb).
+
+From the updated Audial folder on your Mac:
 
 ```bash
-export DEFORMER_REPO="/absolute/path/to/DeFormer"
-export DEFORMER_S_CKPT="/absolute/path/to/deformer_s.pt"
-export DEFORMER_M_CKPT="/absolute/path/to/deformer_m.pt" # optional
+git pull --ff-only
+source .venv/bin/activate
 python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-The adapter follows the upstream CLI `pixi run separate --ckpt <checkpoint> <mixture.wav> -o <output>` and expects one file per named instrument family (drums, bass, vocals, piano, acoustic guitar, electric guitar, wind, pitched percussion, keys, sitar, sound effects and strings). The UI enables a model only if the required local paths and Pixi executable exist; this is a configuration check, not proof of GPU compatibility. Errors appear in the interface. For remote GPU access, use an SSH port-forward to port 8000 rather than exposing the unauthenticated app externally.
+1. Open the notebook link above. Select **Runtime → Change runtime type → GPU**.
+2. Run each cell in sequence. The first cell checks the NVIDIA GPU and PyTorch/torchaudio environment; the setup installs the inspected upstream code revision without replacing Colab's matching Torch packages.
+3. Use DeFormer-S for the first run. The notebook downloads the official checkpoint, checks its SHA-256, and uploads a single audio file you have permission to process. Start with a 10–20 second clip. The notebook limits recordings to 60 seconds/100 MB.
+4. Run the actual separation cell, then download its `.audial.zip` session. It contains one original WAV, twelve aligned stem WAVs and a manifest. It contains no models or executables.
+5. In local Audial at http://127.0.0.1:8000, select **Import GPU result · 12 stems**, choose the ZIP and click **Import twelve stems**. You can drag the ZIP into the dropzone as well.
+6. Listen to each isolated stem, solo/mute, change gain, compare to the original and download WAV files or a mix.
+
+The local app validates the archive's fixed member list, size limits, SHA-256, sample rate, frame counts and finite samples. Model metadata and inference time are marked **producer-reported** (checksums establish consistency, not the authenticity of a claimed model). Reconstruction residual is not a measure of stem accuracy.
+
+Colab runs the inference interactively in the notebook. No public tunnel or unattended web service is created. Audio is explicitly uploaded by you to the notebook runtime; it is not automatically sent anywhere from the Audial app. Cloud GPU availability, CUDA/driver compatibility, BF16 support and runtime limits vary. If an inference cell fails, do not import a fake result; use a compatible GPU/runtime instead. The real model has not yet been tested on a Colab GPU by this project.
+
+### Option B — Direct inference on your Mac (experimental CPU)
+
+The official package exposes a CPU inference option. Direct Mac CPU inference may be slow and is **not yet tested** by this project. Start with S and a very short clip. Do not assume MPS works.
+
+```bash
+# Run inside Audial's activated Python 3.12 environment
+python -m pip install -r requirements-deformer.txt
+python setup_deformer.py --models s
+export DEFORMER_DEVICE=cpu
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+The checkpoint downloader verifies the official published checksums and defaults to the ignored `models/` directory. When the executable and checkpoint exist, S becomes selectable; this configuration check is not a guarantee inference works on your hardware. If it errors or is too slow, use the notebook option. Optionally configure both checkpoints with `python setup_deformer.py --models both`; adaptive mode then becomes selectable. CPU timeout is 30 minutes per job.
+
+### Option C — Direct interactive inference on a private NVIDIA GPU server
+
+For a compatible GPU workstation or VM that you control, use the official pinned Pixi environment (the upstream release was evaluated with CUDA 13.2 on an H100):
+
+```bash
+# On the GPU host, after installing Pixi and a compatible NVIDIA driver:
+git clone https://github.com/facebookresearch/DeFormer.git
+cd DeFormer
+git checkout 479901744958475bca09d0c1e52ae088752fb056
+pixi install --frozen
+pixi run setup
+export DEFORMER_REPO="$PWD"
+cd ..
+git clone https://github.com/Padam-13/Audial.git
+cd Audial
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt 'huggingface_hub>=0.24,<2'
+python setup_deformer.py --models s
+export DEFORMER_DEVICE=cuda
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+On your Mac in a separate terminal, forward the GPU host's private loopback port (replace the user and host with your actual authorized SSH account):
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 username@your-gpu-host
+```
+
+Open http://127.0.0.1:8000 and select S. The browser uploads directly to the remote Audial instance through your authenticated encrypted SSH connection. The GPU server runs the model and serves the mixer; no third-party upload or public unauthenticated endpoint is needed. Use a different local port if your local Audial instance is running, e.g. `-L 8001:127.0.0.1:8000`. Never bind this single-user app to a public interface. Cloud VM costs and setup are not included.
+
+On a GPU host you can instead install the pinned `requirements-deformer.txt` into an environment with matching compatible PyTorch and torchaudio. The adapter uses the executable in its environment, or the upstream Pixi runner when `DEFORMER_REPO` is set to a valid checkout with Pixi. Explicit paths `DEFORMER_S_CKPT` and `DEFORMER_M_CKPT` override the default `models/` paths. `DEFORMER_DEVICE` accepts `cpu`, `cuda`, `cuda:N` or experimental `mps`; leaving it unset delegates device selection to the upstream CLI. It always requests batch size 1 and all twelve stems.
+
+### Generate a session ZIP outside Colab
+
+With the configured upstream executable and checkpoint:
+
+```bash
+python cloud_bundle.py /path/to/recording.wav --model deformer_s --output result.audial.zip
+```
+
+Adaptive and M are also supported. All twelve outputs must be present and aligned; errors never yield placeholder instrument tracks. The bundle does not contain raw datasets or audio until you explicitly run inference on your own file. Its size can be hundreds of MB for longer files.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
+    N[Interactive GPU notebook] --> Z[Validated twelve-stem ZIP]
+    Z --> H
     A[Local recording] --> B[FFmpeg decode and resample]
     B --> C[STFT spectral features]
     B --> D{Selected engine}
@@ -125,7 +189,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js # optional
 ```
 
-Tests use deterministic non-musical noise fixtures, not downloaded songs. They check WAV round-trip, exact DSP mixture consistency, spectral features, SI-SDR, threshold selection and a real FFmpeg upload/separation/download HTTP round-trip. The last test requires FFmpeg.
+Tests use deterministic non-musical noise fixtures, not downloaded songs or real network inference. They check WAV round-trip, exact DSP mixture consistency, spectral features, SI-SDR, threshold selection, real FFmpeg upload/separation/download HTTP, twelve-stem archive round-trip and corruption rejection, imported timing provenance and the upstream CLI integration contract with a mocked executable. FFmpeg is required for the audio API/producer tests. The mock does not establish real model quality or GPU compatibility.
 
 ## Repository structure
 
@@ -133,7 +197,11 @@ Tests use deterministic non-musical noise fixtures, not downloaded songs. They c
 - `app.py` — local FastAPI job API
 - `static/` — responsive multitrack browser UI
 - `benchmark.py` — held-out model-routing experiment
-- `tests/` — numerical and API integration tests
+- `cloud_bundle.py` — GPU inference CLI and validated portable session exchange
+- `setup_deformer.py` — official checkpoint download and SHA-256 validation
+- `notebooks/Audial_12_Stem.ipynb` — interactive GPU workflow
+- `requirements-deformer.txt` — optional upstream neural runtime pinned to inspected commit
+- `tests/` — numerical, API, archive validation and mocked upstream inference tests
 
 ## Attribution
 

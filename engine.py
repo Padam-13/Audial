@@ -1,6 +1,6 @@
 """Audial's original DSP pipeline and optional official DeFormer CLI adapter."""
 from __future__ import annotations
-import os, shutil, subprocess, time
+import os, shutil, subprocess, time, sys, re
 from pathlib import Path
 import numpy as np
 from scipy import signal, ndimage
@@ -108,12 +108,29 @@ def dsp_separate(x,sr=SR,progress=lambda v: None):
 
 def model_config(key):
     repo=os.environ.get("DEFORMER_REPO","")
-    ckpt=os.environ.get("DEFORMER_"+key.upper()+"_CKPT","")
+    default=Path(__file__).resolve().parent/"models"/("deformer_"+key+".pt")
+    ckpt=os.environ.get("DEFORMER_"+key.upper()+"_CKPT",str(default))
     return repo,ckpt
 
+def model_runner():
+    """Use the upstream executable installed in this environment, or a pinned Pixi checkout."""
+    repo = os.environ.get("DEFORMER_REPO", "")
+    if repo and Path(repo).is_dir() and shutil.which("pixi"):
+        return ["pixi", "run", "separate"], repo
+    executable = Path(sys.executable).parent / "deformer-separate"
+    command = str(executable) if executable.is_file() and os.access(executable, os.X_OK) else shutil.which("deformer-separate")
+    return ([command], None) if command else (None, None)
+
 def model_available(key):
-    repo,ckpt=model_config(key)
-    return bool(repo and ckpt and Path(repo).is_dir() and Path(ckpt).is_file() and shutil.which("pixi"))
+    _,ckpt=model_config(key)
+    command,_=model_runner()
+    return bool(ckpt and Path(ckpt).is_file() and command)
+
+def inference_device():
+    device=os.environ.get("DEFORMER_DEVICE", "").strip().lower()
+    if device and not re.fullmatch(r"cpu|mps|cuda(?::[0-9]+)?",device):
+        raise ValueError("DEFORMER_DEVICE must be cpu, mps, cuda or cuda:N.")
+    return device or None
 
 def choose_model(features, threshold=.58):
     """Unvalidated, configurable heuristic. Benchmark on validation data first."""
@@ -125,8 +142,14 @@ def deformer_separate(path, output, key, progress=lambda v: None):
     repo, ckpt=model_config(key)
     output=Path(output).resolve()
     output.mkdir(parents=True,exist_ok=True)
-    p=subprocess.run(["pixi","run","separate","--ckpt",str(Path(ckpt).resolve()),str(Path(path).resolve()),"-o",str(output)],
-                     cwd=repo,capture_output=True,text=True,timeout=1800)
+    command,cwd=model_runner()
+    args=[*command,"--ckpt",str(Path(ckpt).resolve()),str(Path(path).resolve()),"-o",str(output),"--batch-size","1"]
+    device=inference_device()
+    if device: args.extend(["--device",device])
+    try:
+        p=subprocess.run(args,cwd=cwd,capture_output=True,text=True,timeout=1800)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("DeFormer exceeded the 30-minute inference limit. Try a shorter recording or a compatible GPU.") from e
     if p.returncode:
         raise RuntimeError("DeFormer failed: "+(p.stderr or p.stdout)[-1000:])
     files={}
@@ -153,6 +176,9 @@ def separate(path, x, backend, output, features=None, progress=lambda v:None, th
         stems=dsp_separate(x,progress=progress)
     elif chosen in ("deformer_s","deformer_m"):
         stems=deformer_separate(path,output,chosen[-1],progress)
+        if any(abs(len(v)-len(x))>SR//20 for v in stems.values()):
+            raise RuntimeError("DeFormer returned misaligned audio (over 50 ms duration difference).")
+        # Correct small resampling-rounding differences, not missing or badly shortened tracks.
         stems={k:np.pad(v[:len(x)],((0,max(0,len(x)-len(v))),(0,0))) for k,v in stems.items()}
     else:
         raise ValueError("Unknown backend")

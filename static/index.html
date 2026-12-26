@@ -2,20 +2,21 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Audial — Source Separation Lab</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header><div class="brand"><span class="logo"><i></i><i></i><i></i><i></i><i></i></span><div>audial<span class="dot">.</span><small>Source separation lab</small></div></div><div class="header-right"><span class="signal"></span> LOCAL WORKSPACE <span class="version">V0.1</span></div></header>
+<header><div class="brand"><span class="logo"><i></i><i></i><i></i><i></i><i></i></span><div>audial<span class="dot">.</span><small>Source separation lab</small></div></div><div class="header-right"><span class="signal"></span> LOCAL WORKSPACE <span class="version">V0.2</span></div></header>
 <main>
   <section class="hero"><div><span class="kicker">AUDIO INTELLIGENCE / WORKBENCH</span><h1>Hear the parts.<br>Understand the whole.</h1><p>Separate a recording, inspect its signal, and rebuild the mix.</p></div><div class="hero-mark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
   <div class="layout">
     <aside>
       <section class="panel upload-panel"><h2>Import audio</h2>
-        <label class="drop" id="drop"><input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aiff"><span class="upload-icon">↑</span><strong id="fileLabel">Choose or drop a recording</strong><small>WAV, MP3, FLAC, M4A · 100 MB · 3 min</small></label>
-        <label class="field">Separation engine<select id="model"><option value="dsp">DSP baseline · 3 components</option><option value="deformer_s" disabled>DeFormer-S · 12 stems</option><option value="deformer_m" disabled>DeFormer-M · 12 stems</option><option value="adaptive" disabled>Adaptive routing · experimental</option></select></label>
+        <label class="field">Separation engine<select id="model"><option value="dsp">DSP baseline · 3 components</option><option value="deformer_s" disabled>DeFormer-S · 12 stems</option><option value="deformer_m" disabled>DeFormer-M · 12 stems</option><option value="adaptive" disabled>Adaptive routing · experimental</option><option value="cloud_bundle">Import GPU result · 12 stems</option></select></label>
         <p id="modelNote" class="notice">CPU baseline estimates tonal, low-band and transient components; it does not identify instruments.</p>
+        <label class="drop" id="drop"><input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.aiff,.zip"><span class="upload-icon">↑</span><strong id="fileLabel">Choose or drop a recording</strong><small id="fileHint">WAV, MP3, FLAC, M4A · 100 MB · 3 min</small></label>
         <button class="primary" id="run" disabled>Separate audio <span>↗</span></button>
+        <div class="gpu-setup"><div class="gpu-status"><span class="signal"></span><small id="gpuState">Checking neural configuration…</small></div><a href="https://colab.research.google.com/github/Padam-13/Audial/blob/main/notebooks/Audial_12_Stem.ipynb" target="_blank" rel="noopener noreferrer">Open 12-stem GPU notebook ↗</a><small>Run separation in Colab, download the result ZIP, then import it here.</small></div>
         <div id="progress" hidden><div class="progress-track"><div id="progressBar"></div></div><p id="stage"></p></div><div id="error" class="error" role="alert" hidden></div>
       </section>
       <section class="panel metrics"><div class="panel-title"><h2>Signal analysis</h2><span class="tag" id="analysisTag">AWAITING INPUT</span></div><div class="stat-grid"><div><small>Entropy</small><b id="entropy">—</b></div><div><small>Centroid</small><b id="centroid">—</b></div><div><small>RMS level</small><b id="rms">—</b></div><div><small>Spectral flux</small><b id="flux">—</b></div></div><div class="metrics-foot">Computed from decoded audio using spectral DSP features.</div></section>
-      <section class="panel metrics"><h2>Inference report</h2><dl><div><dt>Engine</dt><dd id="engine">—</dd></div><div><dt>Processing time</dt><dd id="elapsed">—</dd></div><div><dt>Real-time factor</dt><dd id="rtf">—</dd></div><div><dt>Reconstruction residual</dt><dd id="residual">—</dd></div></dl><small class="muted">Residual measures mixture consistency, not stem accuracy.</small><button id="report" class="secondary" disabled>Export analysis JSON ↓</button></section>
+      <section class="panel metrics"><h2>Inference report</h2><dl><div><dt>Engine</dt><dd id="engine">—</dd></div><div><dt id="timingLabel">Processing time</dt><dd id="elapsed">—</dd></div><div><dt id="rtfLabel">Real-time factor</dt><dd id="rtf">—</dd></div><div><dt>Reconstruction residual</dt><dd id="residual">—</dd></div></dl><small class="muted"><span id="provenanceNote">Residual measures mixture consistency, not stem accuracy.</span></small><button id="report" class="secondary" disabled>Export analysis JSON ↓</button></section>
     </aside>
     <section class="panel workstation">
       <div class="workspace-title"><div><span class="kicker">SESSION / 01</span><h2 id="sessionName">Untitled recording</h2></div><span class="tag" id="stemCount">NO TRACKS</span></div>
@@ -28,7 +29,7 @@
         <div class="mix-footer"><button id="reset" class="secondary">Reset mix</button><button id="export" class="primary">Export mix WAV ↓</button></div>
         <div class="mix-message" id="audioStatus" role="status"></div>
       </div>
-      <div class="workspace-footer"><span>44.1 kHz · Stereo</span><span>Local processing · No cloud upload</span></div>
+      <div class="workspace-footer"><span>44.1 kHz · Stereo</span><span>Local workspace · Optional GPU inference</span></div>
     </section>
   </div>
 </main>
