@@ -112,14 +112,20 @@ def model_config(key):
     ckpt=os.environ.get("DEFORMER_"+key.upper()+"_CKPT",str(default))
     return repo,ckpt
 
+def low_vram_enabled():
+    return os.environ.get("AUDIAL_LOW_VRAM","").strip().lower() in ("1","true","yes")
+
+
 def model_runner():
     """Use the upstream executable installed in this environment, or a pinned Pixi checkout."""
     repo = os.environ.get("DEFORMER_REPO", "")
+    adapter = str(Path(__file__).resolve().parent / "low_vram.py")
     if repo and Path(repo).is_dir() and shutil.which("pixi"):
-        return ["pixi", "run", "separate"], repo
+        return (["pixi","run","python",adapter] if low_vram_enabled() else ["pixi","run","separate"]), repo
     executable = Path(sys.executable).parent / "deformer-separate"
     command = str(executable) if executable.is_file() and os.access(executable, os.X_OK) else shutil.which("deformer-separate")
-    return ([command], None) if command else (None, None)
+    if not command: return None, None
+    return ([sys.executable,adapter] if low_vram_enabled() else [command]), None
 
 def model_available(key):
     _,ckpt=model_config(key)
@@ -146,12 +152,15 @@ def deformer_separate(path, output, key, progress=lambda v: None):
     args=[*command,"--ckpt",str(Path(ckpt).resolve()),str(Path(path).resolve()),"-o",str(output),"--batch-size","1"]
     device=inference_device()
     if device: args.extend(["--device",device])
+    verbose=os.environ.get("AUDIAL_VERBOSE","").strip().lower() in ("1","true","yes")
+    timeout=int(os.environ.get("AUDIAL_INFERENCE_TIMEOUT","1800"))
+    if not 1<=timeout<=7200: raise ValueError("Inference timeout must be between 1 and 7200 seconds.")
     try:
-        p=subprocess.run(args,cwd=cwd,capture_output=True,text=True,timeout=1800)
+        p=subprocess.run(args,cwd=cwd,capture_output=not verbose,text=True,timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        raise RuntimeError("DeFormer exceeded the 30-minute inference limit. Try a shorter recording or a compatible GPU.") from e
+        raise RuntimeError(f"DeFormer exceeded the {timeout//60}-minute inference limit. Try a shorter clip or a compatible GPU.") from e
     if p.returncode:
-        raise RuntimeError("DeFormer failed: "+(p.stderr or p.stdout)[-1000:])
+        raise RuntimeError("DeFormer failed: "+(p.stderr or p.stdout or "See streamed model output above.")[-6000:])
     files={}
     for name in DEFORMER_NAMES:
         matches=list(output.rglob(name+".wav"))

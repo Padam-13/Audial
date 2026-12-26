@@ -60,6 +60,7 @@ def write_bundle(output, original, stems, *, backend, elapsed, filename,
         "model": backend, "requested_model": requested_backend or backend,
         "inference_seconds": float(elapsed), "sample_rate": engine.SR, "frames": total_frames,
         "device": str(device or "auto")[:64], "upstream_revision": str(upstream_revision or "")[:64],
+        "low_memory_mode": engine.low_vram_enabled(),
         "sha256": {},
     }
     # Stream files via ZipFile; hashes and frame lengths are checked independently.
@@ -141,6 +142,7 @@ def read_bundle(path, work, progress=lambda v: None):
         "filename": Path(str(manifest.get("filename") or "Imported recording")).name[:150],
         "device": str(manifest.get("device", "reported unknown"))[:64],
         "upstream_revision": str(manifest.get("upstream_revision", ""))[:64],
+        "low_memory_mode": manifest.get("low_memory_mode") is True,
     }
     return audio.pop("mix.wav"), {name: audio[name+".wav"] for name in engine.DEFORMER_NAMES}, meta
 

@@ -36,6 +36,7 @@ def worker(j,backend):
             engine.write_wav(mix,x)
             provenance={"execution":"imported_bundle","timing":"producer_reported",
                         "device":meta["device"],"upstream_revision":meta["upstream_revision"],
+                        "low_memory_mode":meta["low_memory_mode"],
                         "requested_model":meta["requested_model"]}
             update(j,filename=meta["filename"],stage="Analyzing imported mix",progress=.78)
             features=engine.spectral_features(x)
@@ -49,6 +50,7 @@ def worker(j,backend):
                 lambda n:update(j,progress=.22+.66*n))
             if chosen != "dsp":
                 provenance["device"]=engine.inference_device() or "auto"
+                provenance["low_memory_mode"]=engine.low_vram_enabled()
         update(j,stage="Preparing tracks",progress=.92)
         tracks=[]
         for name,a in stems.items():

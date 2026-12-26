@@ -63,6 +63,24 @@ The local app validates the archive's fixed member list, size limits, SHA-256, s
 
 Colab runs the inference interactively in the notebook. No public tunnel or unattended web service is created. Audio is explicitly uploaded by you to the notebook runtime; it is not automatically sent anywhere from the Audial app. Cloud GPU availability, CUDA/driver compatibility, BF16 support and runtime limits vary. If an inference cell fails, do not import a fake result; use a compatible GPU/runtime instead. The real model has not yet been tested on a Colab GPU by this project.
 
+### T4 / low-VRAM GPUs
+
+DeFormer uses native fixed-window attention, so even a very short input can require a large attention allocation. Audial's optional inference-only memory adapter bounds the estimated attention score matrix by slicing independent batches and queries while preserving **all keys and values**, and runs decoder fusion over independent slot/frequency rows. It does not alter the checkpoint or remove instrument slots. The Colab notebook enables it automatically on pre-Ampere GPUs or GPUs with under 24 GiB. Older GPUs can optionally try PyTorch's memory-efficient FP16 attention kernel (attention only); if unavailable or non-finite, the runner falls back to bounded original-dtype attention. FP16 changes numerical precision and the runner trades speed for memory; real hardware and separation-quality validation remain outstanding.
+
+To update an already-open notebook without re-downloading checkpoints, run a new cell:
+
+```python
+import os, subprocess
+subprocess.run(["git", "-C", str(AUDIAL), "pull", "--ff-only"], check=True)
+os.environ["AUDIAL_LOW_VRAM"] = "1"
+os.environ["AUDIAL_T4_FP16_ATTENTION"] = "1"  # optional; set 0 to preserve original attention dtype
+os.environ["AUDIAL_ATTENTION_MB"] = "64"
+os.environ["AUDIAL_VERBOSE"] = "1"
+os.environ["AUDIAL_INFERENCE_TIMEOUT"] = "3600"
+```
+
+Rerun inference with the already-uploaded source. If VRAM is still insufficient, set `AUDIAL_ATTENTION_MB=32` for smaller score blocks (not a hard overall VRAM limit) or switch to compatible higher-memory hardware. More memory-efficient inference may take substantially longer; never create synthetic substitute stems.
+
 ### Option B — Direct inference on your Mac (experimental CPU)
 
 The official package exposes a CPU inference option. Direct Mac CPU inference may be slow and is **not yet tested** by this project. Start with S and a very short clip. Do not assume MPS works.
@@ -199,6 +217,7 @@ Tests use deterministic non-musical noise fixtures, not downloaded songs or real
 - `benchmark.py` — held-out model-routing experiment
 - `cloud_bundle.py` — GPU inference CLI and validated portable session exchange
 - `setup_deformer.py` — official checkpoint download and SHA-256 validation
+- `low_vram.py` — optional inference-only bounded attention and decoder fusion, with numerical chunking tests
 - `notebooks/Audial_12_Stem.ipynb` — interactive GPU workflow
 - `requirements-deformer.txt` — optional upstream neural runtime pinned to inspected commit
 - `tests/` — numerical, API, archive validation and mocked upstream inference tests
